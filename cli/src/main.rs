@@ -61,6 +61,7 @@ static CANCEL: AtomicBool = AtomicBool::new(false);
 type Res = Result<i32, String>;
 
 fn main() {
+    sources::exit_on_crash_outside_readers();
     let _ = ctrlc::set_handler(|| {
         if CANCEL.swap(true, Ordering::Relaxed) {
             std::process::exit(130);
@@ -305,6 +306,12 @@ fn cmd_list(mut args: Vec<String>) -> Res {
     let roots = Settings::load(&paths).scan_roots;
     let full = refresher.refresh_all(&roots, true, None, &CANCEL).map_err(|e| e.to_string())?;
     let mut games = library.games(show_hidden).map_err(|e| e.to_string())?;
+    match sort.as_str() {
+        "size" => games.sort_by_key(|g| std::cmp::Reverse(g.size_bytes)),
+        "played" => games.sort_by_key(|g| std::cmp::Reverse(g.last_played_any())),
+        "time" => games.sort_by_key(|g| std::cmp::Reverse(g.play_seconds())),
+        _ => {}
+    }
     let review = library.pending_detections().map_err(|e| e.to_string())?;
     let leftovers = &full.snapshot.leftovers;
 
@@ -328,13 +335,6 @@ fn cmd_list(mut args: Vec<String>) -> Res {
         });
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
         return Ok(0);
-    }
-
-    match sort.as_str() {
-        "size" => games.sort_by_key(|g| std::cmp::Reverse(g.size_bytes)),
-        "played" => games.sort_by_key(|g| std::cmp::Reverse(g.last_played_any())),
-        "time" => games.sort_by_key(|g| std::cmp::Reverse(g.play_seconds())),
-        _ => {}
     }
 
     println!("{} {} {:>9} {:>8}  {}  Folder", pad("Game", 42), pad("Source", 16), "Size", "Played", pad("Last played", 11));
@@ -421,6 +421,11 @@ fn cpu_time() -> u64 {
     ft(kernel) + ft(user)
 }
 
+/// CPU time (100 ns units) used over a stretch of `elapsed`, as a share of the whole machine.
+fn cpu_percent(used: u64, elapsed: Duration, threads: usize) -> f64 {
+    used as f64 * 1e-7 / elapsed.as_secs_f64() / threads as f64 * 100.0
+}
+
 fn cmd_watch(mut args: Vec<String>) -> Res {
     let stats = flag(&mut args, "--stats");
     let no_refresh = flag(&mut args, "--no-refresh");
@@ -470,8 +475,8 @@ fn cmd_watch(mut args: Vec<String>) -> Res {
         let Ok(e) = rx.recv_timeout(Duration::from_secs(1)) else {
             if stats && last_stats.elapsed() >= Duration::from_secs(60) {
                 let cpu = cpu_time();
-                let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1) as f64;
-                let pct = (cpu - last_cpu) as f64 / 1e5 / last_stats.elapsed().as_millis().max(1) as f64 / threads * 100.0;
+                let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+                let pct = cpu_percent(cpu - last_cpu, last_stats.elapsed(), threads);
                 let playing: Vec<String> = watcher.playing().iter().filter_map(|(id, _)| library.game_title(*id).ok().flatten()).collect();
                 println!(
                     "{}  · CPU {pct:.2}% of the machine over the last minute · playing: {}",
@@ -486,11 +491,14 @@ fn cmd_watch(mut args: Vec<String>) -> Res {
         match e {
             WatcherEvent::Session(s, title) => {
                 let at = local(s.end.unwrap_or(s.start)).format("%H:%M");
-                if s.kind == SessionEventKind::Started {
-                    println!("{at}  ▶ {title} started");
-                } else {
-                    let reason = s.reason.as_deref().filter(|r| *r != "clean").map(|r| format!(" ({r})")).unwrap_or_default();
-                    println!("{at}  ■ {title} stopped — {}{reason}", duration(s.duration_ms().unwrap_or(0) / 1000));
+                let ran = duration(s.duration_ms().unwrap_or(0) / 1000);
+                match s.kind {
+                    SessionEventKind::Started => println!("{at}  ▶ {title} started"),
+                    SessionEventKind::Stopped => {
+                        let reason = s.reason.as_deref().filter(|r| *r != "clean").map(|r| format!(" ({r})")).unwrap_or_default();
+                        println!("{at}  ■ {title} stopped — {ran}{reason}");
+                    }
+                    SessionEventKind::Dropped => println!("{at}  · {title} closed after {ran}: too short to count"),
                 }
             }
             WatcherEvent::Suggest { title, detection_id } => println!(
@@ -705,4 +713,15 @@ fn cmd_art(mut args: Vec<String>) -> Res {
         println!("\n{} games looked up, {} images saved to {}{failed}", s.looked, s.images, cache.root.display());
     }
     Ok(if s.looked > 0 && s.failed == s.looked { 1 } else { 0 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cpu_share_of_the_whole_machine() {
+        // One second of work in ten, on one of four threads: 2.5%.
+        assert_eq!(cpu_percent(10_000_000, Duration::from_secs(10), 4), 2.5);
+    }
 }

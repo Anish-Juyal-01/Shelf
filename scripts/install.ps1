@@ -38,6 +38,7 @@ if ($Uninstall) {
         if (Test-Path $shortcut) { Remove-Item $shortcut -Force }
         if (Test-Path $target) { Remove-Item $target -Recurse -Force }
     }
+    $ErrorActionPreference = "Continue"  # schtasks writes to stderr when the task is already gone, and "Stop" would end here
     schtasks /Delete /TN "Shelf" /F 2>$null | Out-Null
     Write-Host "Shelf removed. Your library is still in $env:APPDATA\Shelf if you ever reinstall."
     return

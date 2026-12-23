@@ -84,10 +84,15 @@ const NEVER_PLAYING: &[&str] = &[
     "xigncode", "mhyprot", "ace-base", "acesvc", "ace-tray", "pnkbstra", "pnkbstrb", "eaanticheat", "battleyelauncher",
 ];
 
-/// True for exes that never count as playing a game, wherever they live (see [`NEVER_PLAYING`]).
-pub fn is_never_playing(exe: &str) -> bool {
+/// Crash handlers, installers, launchers and anti-cheat: something that comes with a game, never the game.
+pub fn is_helper(exe: &str) -> bool {
     let s = stem(exe);
-    is_noise(exe) || is_known_app(exe) || NEVER_PLAYING.iter().any(|a| a.eq_ignore_ascii_case(s))
+    is_noise(exe) || NEVER_PLAYING.iter().any(|a| a.eq_ignore_ascii_case(s))
+}
+
+/// True for exes that never count as playing a game, wherever they live: helpers, and ordinary programs.
+pub fn is_never_playing(exe: &str) -> bool {
+    is_helper(exe) || is_known_app(exe)
 }
 
 pub fn is_known_game(exe: &str) -> bool {

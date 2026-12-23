@@ -175,7 +175,7 @@ impl<'a> WebArt<'a> {
 
     fn try_urls(&self, r: &mut WebResult, kind: ArtKind, urls: &[String]) -> Result<(), Trouble> {
         for url in urls {
-            let res = self.http.get(url, None).map_err(|_| Trouble)?;
+            let res = self.get(url, None)?;
             if res.status != 200 || res.body.is_empty() || res.body.len() > MAX_BYTES {
                 continue;
             }
@@ -187,12 +187,14 @@ impl<'a> WebArt<'a> {
         Ok(())
     }
 
+    /// One request. A 404 is an answer; a rate limit or a server error is trouble, just like no connection.
+    fn get(&self, url: &str, bearer: Option<&str>) -> Result<Response, Trouble> {
+        self.http.get(url, bearer).ok().filter(|r| r.status != 429 && r.status < 500).ok_or(Trouble)
+    }
+
     fn get_json(&self, url: &str, grid: bool) -> Result<Option<Value>, Trouble> {
         let bearer = if grid { self.grid_key.as_deref() } else { None };
-        let res = self.http.get(url, bearer).map_err(|_| Trouble)?;
-        if res.status == 429 || res.status >= 500 {
-            return Err(Trouble);
-        }
+        let res = self.get(url, bearer)?;
         if !(200..300).contains(&res.status) {
             return Ok(None);
         }

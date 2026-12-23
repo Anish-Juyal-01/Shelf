@@ -31,7 +31,9 @@ export function Library() {
   const openGame = useApp((s) => s.openGame);
   const focusId = useApp((s) => s.focusId);
   const setFocus = useApp((s) => s.setFocus);
+  const searching = useApp((s) => s.searching);
   const grid = useRef<HTMLDivElement>(null);
+  const searchBox = useRef<HTMLInputElement>(null);
 
   const visible = useMemo(() => filterGames(state.games, filter), [state.games, filter]);
   const installed = useMemo(() => state.games.filter((g) => g.installed && !g.hidden), [state.games]);
@@ -55,6 +57,13 @@ export function Library() {
       setFocus(live?.gameId ?? newest.id);
     }
   }, [recent, newest, focusId, setFocus, state.playing]);
+
+  useEffect(() => {
+    if (!searching) return;
+    searchBox.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    searchBox.current?.focus({ preventScroll: true });
+    useApp.setState({ searching: false });
+  }, [searching]);
 
   const focusIndex = Math.max(0, recent.findIndex((g) => g.id === focusId));
   const turn = (by: number) => {
@@ -96,6 +105,7 @@ export function Library() {
             <label className="relative flex h-10 min-w-[240px] flex-1 items-center">
               <Search size={16} className="pointer-events-none absolute left-4 text-ink-3" />
               <input
+                ref={searchBox}
                 value={filter.query}
                 onChange={(e) => setFilter({ query: e.target.value })}
                 placeholder={`Search ${installed.length} games — title or folder`}

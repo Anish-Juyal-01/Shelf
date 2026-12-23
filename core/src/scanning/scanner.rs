@@ -155,8 +155,17 @@ fn fresh_stamp(path: &str, fallback: i64) -> i64 {
     std::fs::metadata(path).and_then(|m| m.modified()).map(|t| stamp(Some(t))).unwrap_or(fallback)
 }
 
-fn now_unix() -> i64 {
+pub fn now_unix() -> i64 {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// How long a measured size is trusted, in seconds.
+const SIZE_MAX_AGE: i64 = 24 * 3600;
+
+/// Whether a size measured at `measured` (Unix seconds) needs measuring again. The folder's modified time can't tell: a
+/// patch deep inside a game leaves it alone.
+pub fn size_is_due(measured: Option<i64>) -> bool {
+    measured.is_none_or(|at| !(0..SIZE_MAX_AGE).contains(&(now_unix() - at)))
 }
 
 pub struct FolderScanner<'a> {
@@ -248,10 +257,13 @@ impl<'a> FolderScanner<'a> {
                 item.stamp = fresh_stamp(&item.path, item.stamp);
             }
             if self.options.use_cache && item.depth > 0 {
-                if let Some(cached) = self.cache.fresh(&item.path, item.stamp) {
+                if let Some(mut cached) = self.cache.fresh(&item.path, item.stamp) {
                     if cached.launch_exe.as_deref().is_none_or(|e| Path::new(e).is_file()) {
                         hits.fetch_add(1, Ordering::Relaxed);
                         touched.lock().unwrap().insert(key);
+                        if self.measure(&item.path, &mut cached, cancel) {
+                            self.cache.set(&item.path, cached.clone());
+                        }
                         report(&item.path, &cached);
                         return;
                     }
@@ -302,17 +314,14 @@ impl<'a> FolderScanner<'a> {
                     size_bytes: None,
                     size_measured: None,
                 };
-                // Keep a previous size if the folder itself didn't change; deep changes are caught by periodic re-measure.
+                // Keep a previous size while it's recent and the folder itself didn't change.
                 if self.options.use_cache {
                     if let Some(old) = self.cache.get(&item.path).filter(|o| o.dir_stamp == entry.dir_stamp) {
                         entry.size_bytes = old.size_bytes;
                         entry.size_measured = old.size_measured;
                     }
                 }
-                if self.options.measure_sizes && entry.size_bytes.is_none() {
-                    entry.size_bytes = Some(measure_size(&item.path, cancel) as i64);
-                    entry.size_measured = Some(now_unix());
-                }
+                self.measure(&item.path, &mut entry, cancel);
                 self.cache.set(&item.path, entry.clone());
                 touched.lock().unwrap().insert(key);
                 report(&item.path, &entry);
@@ -367,24 +376,35 @@ impl<'a> FolderScanner<'a> {
         result.elapsed = started.elapsed();
         result
     }
+
+    /// Measures a folder whose size is missing or old. True when it did; a scan stopped halfway leaves the entry as it was.
+    fn measure(&self, path: &str, entry: &mut ScanCacheEntry, cancel: &AtomicBool) -> bool {
+        if !self.options.measure_sizes || !size_is_due(entry.size_measured) {
+            return false;
+        }
+        let Some(size) = measure_size(path, cancel) else { return false };
+        entry.size_bytes = Some(size as i64);
+        entry.size_measured = Some(now_unix());
+        true
+    }
 }
 
 fn file_name(path: &str) -> String {
     Path::new(path).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string())
 }
 
-/// Adds up a folder's file sizes. Never follows junctions or symlinks, never descends into cloud placeholders, never
-/// opens files.
-pub fn measure_size(path: &str, cancel: &AtomicBool) -> u64 {
+/// Adds up a folder's file sizes; `None` when stopped before the end. Never follows junctions or symlinks, never descends
+/// into cloud placeholders, never opens files.
+pub fn measure_size(path: &str, cancel: &AtomicBool) -> Option<u64> {
     let mut total = 0;
     let mut stack = vec![path.to_string()];
     while let Some(dir) = stack.pop() {
         if cancel.load(Ordering::Relaxed) {
-            break;
+            return None;
         }
         let Ok(listing) = DirListing::read(&dir) else { continue };
         total += listing.files.iter().map(|f| f.len).sum::<u64>();
         stack.extend(listing.dirs.iter().map(|d| Path::new(&dir).join(&d.name).to_string_lossy().into_owned()));
     }
-    total
+    Some(total)
 }

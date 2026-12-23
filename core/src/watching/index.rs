@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use crate::platform::path_key;
-use crate::scanning::exes::is_never_playing;
+use crate::scanning::exes::{is_helper, is_never_playing};
 
 #[derive(Debug, Default)]
 pub struct GameIndex {
@@ -38,11 +38,11 @@ impl GameIndex {
         self
     }
 
-    /// A running process to a game: by its Store package first (any process of a packaged game is that game), then by
-    /// its exe.
+    /// A running process to a game: by its Store package first (anything in a packaged game but its helpers is that
+    /// game, even a plain javaw.exe: that's Minecraft), then by its exe.
     pub fn match_process(&self, exe_path: Option<&str>, package: Option<&str>) -> Option<i64> {
         if let Some(&id) = package.and_then(|p| self.packages.get(&p.to_lowercase())) {
-            return Some(id);
+            return (!exe_path.is_some_and(|e| is_helper(&exe_name(e)))).then_some(id);
         }
         self.match_exe(exe_path)
     }
@@ -59,8 +59,7 @@ impl GameIndex {
         let exe = exe_path.filter(|e| !e.is_empty())?;
         // Launchers, anti-cheat and helpers never count as playing, even if a launcher record named one (VALORANT is
         // started through the Riot Client, which then runs all day).
-        let name = Path::new(exe).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        if is_never_playing(&name) {
+        if is_never_playing(&exe_name(exe)) {
             return None;
         }
         let key = path_key(exe);
@@ -69,6 +68,10 @@ impl GameIndex {
         }
         self.roots.iter().find(|(prefix, _)| key.starts_with(prefix.as_str())).map(|r| r.1)
     }
+}
+
+fn exe_name(path: &str) -> String {
+    Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -109,5 +112,20 @@ mod tests {
         assert_eq!(index.match_process(Some(javaw), Some("microsoft.4297127d64ec6_8wekyb3d8bbwe")), Some(5));
         assert_eq!(index.match_process(Some(javaw), None), None, "plain javaw is never a game by itself");
         assert_eq!(index.match_process(Some(r"C:\x\app.exe"), Some("Someone.Else_abc")), None);
+    }
+
+    #[test]
+    fn helpers_inside_a_package_are_not_the_game() {
+        let index = GameIndex::new([], []).with_packages([("Studio.Game_8wekyb3d8bbwe".to_string(), 5)]);
+        for (exe, game) in [
+            ("Game.exe", Some(5)),
+            ("javaw.exe", Some(5)), // Minecraft Java
+            ("UnityCrashHandler64.exe", None),
+            ("EasyAntiCheat_EOS.exe", None),
+            ("vgc.exe", None),
+        ] {
+            let path = format!(r"C:\Program Files\WindowsApps\Studio.Game_1.0.0.0_x64__8wekyb3d8bbwe\{exe}");
+            assert_eq!(index.match_process(Some(&path), Some("Studio.Game_8wekyb3d8bbwe")), game, "{exe}");
+        }
     }
 }

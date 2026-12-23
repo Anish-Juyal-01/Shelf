@@ -33,13 +33,13 @@ export default function App() {
   // 1–5 switch sections, Esc closes a game page, Ctrl+F searches the library.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return; // an open dialog or menu used it
       const typing = (e.target as HTMLElement).closest("input, textarea");
       const s = useApp.getState();
       if (e.key === "Escape" && s.gameId !== null) s.openGame(null);
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
         e.preventDefault();
-        s.setView("library");
-        setTimeout(() => document.querySelector<HTMLInputElement>('input[aria-label="Search games"]')?.focus(), 0);
+        s.search();
       } else if (!typing && !e.ctrlKey && !e.altKey && /^[1-5]$/.test(e.key)) s.setView(views[Number(e.key) - 1]);
     };
     window.addEventListener("keydown", onKey);
@@ -168,7 +168,7 @@ function Notices() {
               className={clsx("min-w-0 flex-1 text-left text-[13px] text-ink", (n.view || n.gameId) && "cursor-pointer hover:underline")}
               onClick={() => {
                 if (n.view) setView(n.view);
-                if (n.gameId !== undefined) openGame(n.gameId);
+                if (n.gameId) openGame(n.gameId);
                 if (n.view || n.gameId) dismiss(n.id);
               }}
             >

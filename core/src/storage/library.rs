@@ -6,6 +6,7 @@ use std::sync::atomic::AtomicBool;
 use rusqlite::{named_params, Connection, OptionalExtension, Row};
 
 use super::db::ShelfDb;
+use crate::launching;
 use crate::library::LibrarySnapshot;
 use crate::model::{InstallRecord, SizeSource, SourceKind, SourceState};
 use crate::naming;
@@ -332,7 +333,7 @@ impl LibraryStore {
         record.confidence = 100;
         record.signals = vec!["Added by you".into()];
         if measure {
-            record.size_bytes = Some(measure_size(&root, &AtomicBool::new(false)) as i64);
+            record.size_bytes = measure_size(&root, &AtomicBool::new(false)).map(|s| s as i64);
             record.size_source = SizeSource::Measured;
         }
         record.play_exes.push(exe.clone());
@@ -357,6 +358,21 @@ impl LibraryStore {
 
     pub fn rename(&self, game_id: i64, title: &str) -> rusqlite::Result<()> {
         self.db.connect()?.execute("UPDATE games SET title = ?1, title_locked = 1 WHERE id = ?2", rusqlite::params![title.trim(), game_id])?;
+        Ok(())
+    }
+
+    /// After a game was played: when Shelf had no way to start it, the exe it ran from starts it from now on.
+    pub fn remember_launch_exe(&self, game_id: i64, session_id: i64) -> rusqlite::Result<()> {
+        let installs = self.installs_for(game_id)?;
+        if launching::pick(&installs).is_some() {
+            return Ok(());
+        }
+        let c = self.db.connect()?;
+        let exe: Option<Option<String>> = c.query_row("SELECT exe_path FROM sessions WHERE id = ?1", [session_id], |r| r.get(0)).optional()?;
+        let Some(exe) = exe.flatten() else { return Ok(()) };
+        if let Some(i) = installs.iter().find(|i| i.is_installed() && is_same_or_inside(&exe, &i.install_path)) {
+            c.execute("UPDATE installs SET launch_exe = ?1, working_dir = ?2 WHERE id = ?3", rusqlite::params![exe, parent_dir(&exe), i.id])?;
+        }
         Ok(())
     }
 

@@ -11,7 +11,7 @@ use std::time::Duration;
 use super::detector::{is_excluded, DetectorOptions, RuntimeCandidate, RuntimeDetector};
 use super::folders::FolderWatcher;
 use super::index::GameIndex;
-use super::tracker::{RunningGame, SessionEvent, SessionTracker, TrackerOptions};
+use super::tracker::{RunningGame, SessionEvent, SessionEventKind, SessionTracker, TrackerOptions};
 use super::{Clock, ForegroundProbe, GpuSampler, ProcInfo, ProcessSource};
 use crate::platform::path_key;
 use crate::scanning::classifier::{evaluate_path, install_root_for, title_for, ClassifierOptions};
@@ -46,7 +46,7 @@ impl Default for WatcherOptions {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum WatcherEvent {
-    /// A session started or stopped; the title is the game's.
+    /// A session started, stopped or was dropped; the title is the game's.
     Session(SessionEvent, String),
     /// Sessions left open by a crash or power loss were closed at their last heartbeat.
     Recovered(usize),
@@ -253,6 +253,9 @@ impl Inner {
         match events {
             Ok(events) => {
                 for e in events {
+                    if e.kind == SessionEventKind::Stopped {
+                        let _ = self.library.remember_launch_exe(e.game_id, e.session_id); // only the Play button is at stake
+                    }
                     let title = self.library.game_title(e.game_id).ok().flatten().unwrap_or_else(|| format!("game #{}", e.game_id));
                     (self.sink)(WatcherEvent::Session(e, title));
                 }

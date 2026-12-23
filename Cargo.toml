@@ -16,5 +16,5 @@ serde_json = "1"
 codegen-units = 1
 lto = true
 opt-level = "s"
-panic = "abort"
 strip = true
+# No panic = "abort": a launcher reader that crashes must only cost that launcher (sources::read_with).

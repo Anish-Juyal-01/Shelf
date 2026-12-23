@@ -36,11 +36,30 @@ pub fn all() -> Vec<Box<dyn SourceReader>> {
     ]
 }
 
-/// Runs every reader in parallel; a reader that panics is reported as unreadable instead of breaking the rest.
+const READER_THREAD: &str = "launcher reader";
+
+/// Call once at startup. A crash ends the program, as it would leave Shelf half working (tracking dead, a scan that never
+/// finishes) — except in a launcher reader, which only costs that launcher (see [`read_with`]).
+pub fn exit_on_crash_outside_readers() {
+    let report = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |crash| {
+        report(crash);
+        if std::thread::current().name() != Some(READER_THREAD) {
+            std::process::abort();
+        }
+    }));
+}
+
+/// Every launcher's games (see [`read_with`]).
 pub fn read_all(ctx: &SystemContext) -> Vec<SourceResult> {
-    let readers = all();
+    read_with(&all(), ctx)
+}
+
+/// Runs the readers in parallel; one that panics is reported as unreadable instead of breaking the rest.
+pub fn read_with(readers: &[Box<dyn SourceReader>], ctx: &SystemContext) -> Vec<SourceResult> {
     std::thread::scope(|s| {
-        let handles: Vec<_> = readers.iter().map(|r| (r.kind(), s.spawn(|| r.read(ctx)))).collect();
+        let read = |r| std::thread::Builder::new().name(READER_THREAD.into()).spawn_scoped(s, move || SourceReader::read(r, ctx)).expect("reader thread");
+        let handles: Vec<_> = readers.iter().map(|r| (r.kind(), read(r.as_ref()))).collect();
         handles
             .into_iter()
             .map(|(kind, h)| h.join().unwrap_or_else(|_| SourceResult::unreadable(kind, "Couldn't read: the reader failed")))

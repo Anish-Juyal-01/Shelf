@@ -5,6 +5,7 @@ mod support;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use shelf_core::launching;
 use shelf_core::library::LibrarySnapshot;
 use shelf_core::matcher;
 use shelf_core::model::{InstallRecord, SourceKind};
@@ -124,7 +125,7 @@ fn flashes_shorter_than_ten_seconds_are_dropped() {
     p.play(30 * SEC, &[]);
     assert!(p.t.sessions.sessions(None, None, 100).unwrap().is_empty());
     assert_eq!(p.t.total(p.game), 0);
-    assert_eq!(p.events, [SessionEventKind::Started]); // no "stopped" for a discarded flash
+    assert_eq!(p.events, [SessionEventKind::Started, SessionEventKind::Dropped]); // so nothing keeps saying "playing"
 }
 
 #[test]
@@ -338,6 +339,29 @@ fn xbox_games_are_tracked_by_their_package_wherever_they_run() {
     let mut log = r.session_log();
     log.sort();
     assert_eq!(log, ["Started Minecraft", "Started Roblox", "Stopped Minecraft", "Stopped Roblox"]);
+}
+
+#[test]
+fn a_game_with_no_known_way_to_start_is_started_by_the_exe_you_ran() {
+    let r = Rig::new();
+    let hades = r.t.library.games(false).unwrap()[0].id;
+    let start_exe = || launching::pick(&r.t.library.installs_for(hades).unwrap()).and_then(|i| i.launch_exe.clone());
+    assert_eq!(start_exe(), None);
+
+    r.w.start(None, false).unwrap();
+    let exe = format!(r"{}\hollow_knight.exe", r.hades);
+    r.proc(42, exe.clone());
+    r.run(MIN);
+    r.procs.0.lock().unwrap().clear();
+    r.run(30 * SEC);
+    assert_eq!(start_exe(), Some(exe.clone()));
+
+    // Running something else from the game's folder later doesn't change it, and neither does a refresh.
+    r.proc(43, r.t.tree.file("Games/Hades/config_tool.exe", 100));
+    r.run(MIN);
+    r.w.stop();
+    r.t.add(SourceKind::Steam, "Hades", &r.hades);
+    assert_eq!(start_exe(), Some(exe));
 }
 
 #[test]

@@ -10,7 +10,7 @@ use crate::model::{InstallRecord, SizeSource, SourceResult};
 use crate::platform::{is_same_or_inside, now_ms, path_key, SystemContext};
 use crate::scanning::cache::stamp;
 use crate::scanning::classifier::{evaluate_path, ClassifierOptions};
-use crate::scanning::scanner::{measure_size, FolderScanner, Leftover, ScanEvent, ScanOptions, ScanResult};
+use crate::scanning::scanner::{measure_size, now_unix, size_is_due, FolderScanner, Leftover, ScanEvent, ScanOptions, ScanResult};
 use crate::scanning::suggest::launcher_dirs;
 use crate::sources;
 use crate::storage::library::{LibraryStore, SyncResult};
@@ -37,8 +37,8 @@ pub fn known_install_paths(sources: &[SourceResult], ctx: Option<&SystemContext>
         .collect()
 }
 
-/// Fills in what launchers don't record: the exe (via the classifier) and the size (measured, cached by folder
-/// modified time). Runs on a few threads; read-only.
+/// Fills in what launchers don't record: the exe (via the classifier) and the size (measured, cached for a day while the
+/// folder's modified time stays the same). Runs on a few threads; read-only.
 pub fn enrich(records: Vec<&mut InstallRecord>, cache: &CacheFile, measure_sizes: bool, cancel: &AtomicBool) {
     let work: Vec<Mutex<&mut InstallRecord>> = records.into_iter().filter(|r| r.is_installed).map(Mutex::new).collect();
     let next = AtomicUsize::new(0);
@@ -79,18 +79,19 @@ fn enrich_one(r: &mut InstallRecord, cache: &CacheFile, measure_sizes: bool, opt
     let Ok(modified) = std::fs::metadata(&r.install_path).and_then(|m| m.modified()) else { return };
     let dir_stamp = stamp(Some(modified));
     let key = path_key(&r.install_path);
-    let cached = cache.sizes.lock().unwrap().get(&key).copied();
-    r.size_bytes = Some(match cached {
-        Some(e) if e.dir_stamp == dir_stamp => e.size_bytes,
-        _ => {
-            let size = measure_size(&r.install_path, cancel) as i64;
-            if !cancel.load(Ordering::Relaxed) {
-                cache.sizes.lock().unwrap().insert(key, SizeEntry { dir_stamp, size_bytes: size });
-            }
-            size
+    let cached = cache.sizes.lock().unwrap().get(&key).copied().filter(|e| e.dir_stamp == dir_stamp);
+    r.size_bytes = cached.map(|e| e.size_bytes);
+    if size_is_due(cached.and_then(|e| e.measured)) {
+        // Stopped halfway: the size from last time, or none, beats a wrong one.
+        if let Some(size) = measure_size(&r.install_path, cancel) {
+            let size_bytes = size as i64;
+            cache.sizes.lock().unwrap().insert(key, SizeEntry { dir_stamp, size_bytes, measured: Some(now_unix()) });
+            r.size_bytes = Some(size_bytes);
         }
-    });
-    r.size_source = SizeSource::Measured;
+    }
+    if r.size_bytes.is_some() {
+        r.size_source = SizeSource::Measured;
+    }
 }
 
 pub fn build(sources: Vec<SourceResult>, scans: Vec<ScanResult>, library_threshold: u8) -> LibrarySnapshot {

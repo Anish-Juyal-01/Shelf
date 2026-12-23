@@ -119,12 +119,14 @@ impl Settings {
     }
 }
 
-/// A measured install size, valid while the folder's modified time is unchanged.
+/// A measured install size, valid for a day while the folder's modified time is unchanged.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SizeEntry {
     pub dir_stamp: i64,
     pub size_bytes: i64,
+    /// Unix seconds; `None` in caches from versions that didn't note it.
+    pub measured: Option<i64>,
 }
 
 /// `scan-cache.json`: what the folder scanner decided per folder, and measured sizes of launcher installs.

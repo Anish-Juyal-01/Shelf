@@ -41,6 +41,15 @@ describe("filterGames", () => {
     expect(filterGames(games, { ...defaultFilter, query: "baldurs gate" }, NOW).map((g) => g.id)).toEqual([1]);
     expect(filterGames(games, { ...defaultFilter, query: "pokemon" }, NOW).map((g) => g.id)).toEqual([2]);
   });
+  it("searches titles in any alphabet", () => {
+    const world = ["Ведьмак 3", "原神", "젤다의 전설", "हिन्दी खेल", "Hades"].map((title, i) => game({ id: i + 1, title }));
+    const find = (query: string) => filterGames(world, { ...defaultFilter, query }, NOW).map((g) => g.id);
+    expect(find("ведьмак")).toEqual([1]);
+    expect(find("原神")).toEqual([2]);
+    expect(find("젤다")).toEqual([3]);
+    expect(find("हिन्दी")).toEqual([4]);
+    expect(find("сталкер")).toEqual([]);
+  });
   it("hides hidden and uninstalled by default", () => {
     expect(filterGames(games, defaultFilter, NOW).map((g) => g.id).sort()).toEqual([1, 2]);
     expect(filterGames(games, { ...defaultFilter, installed: "all", showHidden: true }, NOW)).toHaveLength(4);

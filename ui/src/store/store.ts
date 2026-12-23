@@ -8,8 +8,8 @@ export interface Notice {
   id: number;
   tone: NoticeTone;
   text: string;
-  view?: View;
-  gameId?: number;
+  view?: View | null;
+  gameId?: number | null;
 }
 
 interface Store {
@@ -25,8 +25,11 @@ interface Store {
   notices: Notice[];
   /** The game the library's arc is turned to; it lights the room. */
   focusId: number | null;
+  /** Someone asked to search: the library goes to its search box as soon as it's on screen. */
+  searching: boolean;
 
   setView(view: View): void;
+  search(): void;
   openGame(id: number | null): void;
   setFilter(patch: Partial<LibraryFilter>): void;
   setFocus(id: number | null): void;
@@ -48,8 +51,14 @@ export const useApp = create<Store>((set, get) => ({
   filter: defaultFilter,
   notices: [],
   focusId: null,
+  searching: false,
 
   setView: (view) => set({ view, gameId: null, detail: null }),
+
+  search() {
+    get().setView("library");
+    set({ searching: true });
+  },
 
   openGame(id) {
     set({ gameId: id, detail: id === null ? null : get().detail?.game.id === id ? get().detail : null });

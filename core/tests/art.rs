@@ -217,6 +217,18 @@ fn server_trouble_is_a_failure_not_a_miss() {
 }
 
 #[test]
+fn an_image_server_outage_is_a_failure_not_a_miss() {
+    for status in [429, 503] {
+        let web = FakeWeb::default();
+        web.bytes(&format!("{STEAM_CDN}/620/library_600x900_2x.jpg"), JPG);
+        web.status(&format!("{STEAM_CDN}/620/library_hero.jpg"), status);
+        let r = WebArt::new(&web, None).fetch("Portal 2", Some("620"), &all());
+        assert!(r.failed, "{status}: the background is tried again next time, not written off for a week");
+        assert!(r.art.contains_key(&ArtKind::Cover), "{status}: what did arrive is kept");
+    }
+}
+
+#[test]
 fn sync_fills_gaps_once_a_week_and_again_when_a_key_is_added() {
     let t = TempTree::new();
     let library = LibraryStore::new(ShelfDb::open(t.p("data/shelf.db")).unwrap());

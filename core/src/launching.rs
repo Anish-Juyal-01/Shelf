@@ -43,7 +43,7 @@ impl Outcome {
 }
 
 pub fn can_launch(i: &InstallRow) -> bool {
-    i.is_installed() && (is_launch_uri(i.launch_uri.as_deref()) || i.launch_exe.as_deref().is_some_and(|e| Path::new(e).is_file()))
+    i.is_installed() && (is_launch_uri(i.launch_uri.as_deref()) || i.launch_exe.as_deref().is_some_and(is_exe))
 }
 
 /// The install to start: the launcher's own way in first (keeps cloud saves, overlays, updates working), then a
@@ -151,6 +151,8 @@ mod tests {
         assert!(can_launch(&row(SourceKind::Steam, Some("steam://rungameid/620"), None, None)));
         assert!(!can_launch(&row(SourceKind::Folder, Some("cmd.exe /c del"), None, None)));
         assert!(!can_launch(&row(SourceKind::Folder, None, Some(r"C:\nope\x.exe"), None)));
+        let not_a_program = concat!(env!("CARGO_MANIFEST_DIR"), r"\Cargo.toml");
+        assert!(!can_launch(&row(SourceKind::Itch, None, Some(not_a_program), None)), "Play would only fail");
         let mut gone = row(SourceKind::Steam, Some("steam://rungameid/620"), None, None);
         gone.state = "removed".into();
         assert!(!can_launch(&gone));

@@ -2,8 +2,9 @@
 
 mod support;
 
-use shelf_core::model::{SizeSource, SourceState};
-use shelf_core::sources::{epic::EpicReader, steam, steam::SteamReader, SourceReader};
+use shelf_core::model::{SizeSource, SourceKind, SourceResult, SourceState};
+use shelf_core::platform::SystemContext;
+use shelf_core::sources::{self, epic::EpicReader, steam, steam::SteamReader, SourceReader};
 use support::{context, esc, FakeRegistry, TempTree};
 
 fn steam_fixture() -> (TempTree, shelf_core::platform::SystemContext) {
@@ -299,4 +300,40 @@ fn battlenet_from_blizzard_uninstall_entries() {
     assert_eq!(result.installs.len(), 1);
     assert_eq!(result.installs[0].title, "Overwatch");
     assert!(result.installs[0].uninstall_command.is_some());
+}
+
+struct CrashingReader;
+
+impl SourceReader for CrashingReader {
+    fn kind(&self) -> SourceKind {
+        SourceKind::Itch
+    }
+
+    fn read(&self, _: &SystemContext) -> SourceResult {
+        panic!("a launcher file nobody expected")
+    }
+}
+
+/// The program half of the test below: crashes where `SHELF_TEST_CRASH` says, the way the app and the CLI are set up.
+#[test]
+#[ignore = "started by a_crashing_reader_costs_only_its_own_launcher, in a process of its own"]
+fn crash_on_purpose() {
+    sources::exit_on_crash_outside_readers();
+    if std::env::var("SHELF_TEST_CRASH").as_deref() == Ok("reader") {
+        let t = TempTree::new();
+        let found = sources::read_with(&[Box::new(CrashingReader)], &context(&t, FakeRegistry::default()));
+        assert_eq!(found[0].state, SourceState::Unreadable);
+    } else {
+        let _ = std::thread::spawn(|| panic!("tracking crashed")).join();
+    }
+}
+
+#[test]
+fn a_crashing_reader_costs_only_its_own_launcher() {
+    let survives = |crash: &str| {
+        let mut test = std::process::Command::new(std::env::current_exe().unwrap());
+        test.args(["--exact", "crash_on_purpose", "--ignored"]).env("SHELF_TEST_CRASH", crash).output().unwrap().status.success()
+    };
+    assert!(survives("reader"));
+    assert!(!survives("anything else"), "half a Shelf (tracking dead, a scan that never ends) is worse than none");
 }

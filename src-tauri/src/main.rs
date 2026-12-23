@@ -21,6 +21,7 @@ use host::Host;
 use shell::SingleInstance;
 
 fn main() {
+    shelf_core::sources::exit_on_crash_outside_readers();
     // Started at sign-in: stay in the tray. A second copy started by hand brings the running window forward.
     let at_login = std::env::args().any(|a| a.eq_ignore_ascii_case(shell::MINIMIZED_ARG));
     let Some(instance) = SingleInstance::acquire(!at_login) else { return };

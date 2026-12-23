@@ -17,9 +17,9 @@ of what you play, and shows you what's quietly filling up your drives.
   folder goes quiet.
 - **Playtime tracking** for every game, from any launcher or a desktop shortcut. Steam's own hours are imported on
   day one. Sleep, crashes and restarts are handled, and time when Shelf wasn't running is shown as a gap — never guessed.
-- **Spots unknown games**: a program Shelf doesn't know that runs like a game for a minute (truly fullscreen, or keeping
-  the GPU busy the whole time) gets a "Looks like you're playing X — add it?" — but only when its folder looks like a
-  game too, so a maximized app or video player never gets asked about.
+- **Spots unknown games**: a program Shelf doesn't know that runs like a game for a minute gets a "Looks like you're
+  playing X — add it?". That means keeping the GPU busy the whole time, or running truly fullscreen from a folder that
+  looks like a game's — so an ordinary maximized app or a fullscreen video isn't asked about.
 - **Storage view**: every game drawn to the size it takes, games untouched for 90+ days, second copies of the same
   game, and leftover installers and archives. **Shelf never deletes anything** — *Uninstall* opens the launcher's own
   uninstaller (or Windows' Installed apps); for loose games it opens the folder so you decide.
@@ -145,7 +145,7 @@ them (a test checks that no code outside Shelf's own storage writes files). Ever
 - `%APPDATA%\Shelf\settings.json` — your settings (and your SteamGridDB key, if you add one)
 - `%APPDATA%\Shelf\shelf.db` — your library, play sessions and decisions (SQLite)
 - `%LOCALAPPDATA%\Shelf` — caches: art (`art\`) and the scan cache
-- `%LOCALAPPDATA%pp.shelf.desktop` — the window's WebView2 data
+- `%LOCALAPPDATA%\app.shelf.desktop` — the window's WebView2 data
 - Start with Windows: a per-user Task Scheduler task named **Shelf** (no admin rights)
 
 **What goes online**: only art lookups, and only while **Settings → Art → Look up missing art online** is on (it is by

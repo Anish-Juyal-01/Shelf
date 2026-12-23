@@ -67,6 +67,8 @@ pub struct Host {
     settings: Mutex<Settings>,
     scan: Mutex<ScanStatus>,
     cancel: Mutex<Arc<AtomicBool>>,
+    /// Folders waiting for their one-off search, while another scan runs.
+    to_search: Mutex<Vec<String>>,
     leftovers: Mutex<Vec<Leftover>>,
     suggested: OnceLock<Vec<String>>,
     web_art_running: AtomicBool,
@@ -98,6 +100,7 @@ impl Host {
             paths,
             scan: Mutex::new(ScanStatus::default()),
             cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
+            to_search: Mutex::new(Vec::new()),
             leftovers: Mutex::new(Vec::new()),
             suggested: OnceLock::new(),
             web_art_running: AtomicBool::new(false),
@@ -184,27 +187,36 @@ impl Host {
         false
     }
 
+    // The tray and the window belong to the main thread, and asking them anything from another thread waits for it. The
+    // watcher thread must never do that: quitting waits for the watcher on the main thread, so both would wait forever.
+    // Hence these two hand their work to the main thread and move on.
+
     /// A Windows notification, only when the window isn't in front (otherwise the in-app notice is enough).
     fn toast(&self, title: &str, text: &str) {
-        let in_front = self
-            .app
-            .get_webview_window("main")
-            .is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false) && !w.is_minimized().unwrap_or(false));
-        if !in_front {
-            let _ = self.app.notification().builder().title(title).body(text).show();
-        }
+        let (app, title, text) = (self.app.clone(), title.to_string(), text.to_string());
+        let _ = self.app.run_on_main_thread(move || {
+            let in_front = app
+                .get_webview_window("main")
+                .is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false) && !w.is_minimized().unwrap_or(false));
+            if !in_front {
+                let _ = app.notification().builder().title(title).body(text).show();
+            }
+        });
     }
 
-    fn update_tray(&self) {
-        if let Some(tray) = self.tray.get() {
-            let titles: Vec<String> = self
-                .watcher()
-                .playing()
-                .iter()
-                .map(|(id, _)| self.library.game_title(*id).ok().flatten().unwrap_or_else(|| "a game".into()))
-                .collect();
-            tray.set_playing(&titles);
-        }
+    fn update_tray(self: &Arc<Self>) {
+        let titles: Vec<String> = self
+            .watcher()
+            .playing()
+            .iter()
+            .map(|(id, _)| self.library.game_title(*id).ok().flatten().unwrap_or_else(|| "a game".into()))
+            .collect();
+        let host = self.clone();
+        let _ = self.app.run_on_main_thread(move || {
+            if let Some(tray) = host.tray.get() {
+                tray.set_playing(&titles);
+            }
+        });
     }
 
     fn on_watcher(self: &Arc<Self>, e: WatcherEvent) {
@@ -346,9 +358,17 @@ impl Host {
         });
     }
 
-    /// One-off search of a folder or a whole drive (not remembered as a scan folder).
+    /// One-off search of a folder or a whole drive (not remembered as a scan folder). Waits its turn when a scan is running.
     pub fn scan_once(self: &Arc<Self>, path: String) {
+        self.to_search.lock().unwrap().push(path);
+        self.search_next();
+    }
+
+    /// Starts on the next waiting folder. Does nothing while a scan is running: that one calls this when it ends.
+    fn search_next(self: &Arc<Self>) {
+        let Some(path) = self.to_search.lock().unwrap().first().cloned() else { return };
         self.run_scan(&format!("Searching {path}"), move |host, cancel| {
+            host.to_search.lock().unwrap().retain(|p| *p != path);
             let started = Instant::now();
             let on_event = |e: ScanEvent| host.on_scan_event(e);
             let (scan, sync) = host.refresher.refresh_folder(&path, Some(&on_event), cancel).map_err(|e| e.to_string())?;
@@ -373,7 +393,9 @@ impl Host {
         });
     }
 
+    /// Stops the running scan and forgets the folders waiting behind it.
     pub fn cancel_scan(&self) {
+        self.to_search.lock().unwrap().clear();
         self.cancel.lock().unwrap().store(true, Ordering::Relaxed);
     }
 
@@ -410,6 +432,7 @@ impl Host {
                 *s = ScanStatus { last_run: Some(now_ms()), last_seconds, error, ..Default::default() };
             }
             host.changed();
+            host.search_next();
         });
     }
 

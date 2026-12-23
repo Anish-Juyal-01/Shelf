@@ -1,4 +1,5 @@
-// The JSON contract between the React UI and Shelf.App (src/Shelf.App/Bridge/UiBridge.cs).
+// The JSON contract between the React UI and the Rust host: src-tauri/src/bridge.rs takes the UiMessages, and
+// src-tauri/src/host.rs sends the HostMessages.
 // Host → UI messages carry the whole AppState; it is small (hundreds of games at most), so the UI never
 // has to reconcile partial updates. Game detail (all sessions, every install) is fetched on demand.
 
@@ -179,7 +180,7 @@ export type HostMessage =
   | { type: "state"; state: AppState }
   | { type: "scan"; scan: ScanStatus }
   | { type: "game"; detail: GameDetail }
-  | { type: "notice"; tone: NoticeTone; text: string; view?: View; gameId?: number }
+  | { type: "notice"; tone: NoticeTone; text: string; view?: View | null; gameId?: number | null }
   | { type: "navigate"; view: View; gameId?: number }
   | { type: "window"; maximized: boolean };
 

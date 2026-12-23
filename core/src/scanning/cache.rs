@@ -1,5 +1,5 @@
 //! Per-folder results that make re-scans incremental: a game root whose modified time hasn't changed (and whose exe is
-//! still there) is reused without listing it or re-adding its size.
+//! still there) is reused without listing it, and its size is only added up again once a day.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;

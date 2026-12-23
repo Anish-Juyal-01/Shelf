@@ -31,9 +31,9 @@ export const defaultFilter: LibraryFilter = {
   sort: "recent",
 };
 
-/** Search ignores case, accents and punctuation: "baldurs gate" finds "Baldur's Gate 3". */
+/** Search ignores case, accents and punctuation, in any alphabet: "baldurs gate" finds "Baldur's Gate 3". */
 export function normalize(s: string): string {
-  return s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/['’]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+  return s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/['’]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
 export function filterGames(games: GameView[], f: LibraryFilter, now = Date.now()): GameView[] {

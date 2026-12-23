@@ -35,6 +35,8 @@ pub struct RunningGame {
 pub enum SessionEventKind {
     Started,
     Stopped,
+    /// It started but was over too soon to count: nothing was kept.
+    Dropped,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -149,16 +151,14 @@ impl SessionTracker {
         let end = end.max(live.start);
         let discard = end - live.start < self.o.min_session_ms;
         self.store.close(live.session_id, end, reason, discard)?;
-        if !discard {
-            events.push(SessionEvent {
-                kind: SessionEventKind::Stopped,
-                game_id,
-                session_id: live.session_id,
-                start: live.start,
-                end: Some(end),
-                reason: Some(reason.into()),
-            });
-        }
+        events.push(SessionEvent {
+            kind: if discard { SessionEventKind::Dropped } else { SessionEventKind::Stopped },
+            game_id,
+            session_id: live.session_id,
+            start: live.start,
+            end: Some(end),
+            reason: Some(reason.into()),
+        });
         Ok(())
     }
 }

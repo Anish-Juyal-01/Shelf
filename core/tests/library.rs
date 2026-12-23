@@ -2,7 +2,9 @@
 
 mod support;
 
-use shelf_core::library::{build, LibrarySnapshot};
+use std::sync::atomic::AtomicBool;
+
+use shelf_core::library::{build, enrich, LibrarySnapshot};
 use shelf_core::matcher;
 use shelf_core::model::{InstallRecord, SizeSource, SourceKind, SourceResult, SourceState};
 use shelf_core::platform::normalize;
@@ -10,6 +12,7 @@ use shelf_core::scanning::scanner::ScanResult;
 use shelf_core::storage::db::ShelfDb;
 use shelf_core::storage::library::LibraryStore;
 use shelf_core::storage::sessions::SessionStore;
+use shelf_core::storage::CacheFile;
 use support::{games, TempTree};
 
 const HOUR: i64 = 3_600_000;
@@ -317,4 +320,23 @@ fn a_launcher_outside_the_game_folder_never_counts_as_the_game() {
     c.execute("INSERT INTO game_exes (exe_key, exe_path, game_id) SELECT ?1, ?2, id FROM games", [shelf_core::platform::path_key(&client), client.clone()]).unwrap();
     t.sync(vec![v], vec![]);
     assert!(!t.library.game_exes().unwrap().iter().any(|(k, _)| k.contains("RIOT CLIENT")));
+}
+
+#[test]
+fn launcher_game_sizes_are_measured_again_after_a_day() {
+    let t = TempTree::new();
+    let dir = games::unity(&t, "Riot/Game");
+    let cache = CacheFile::default();
+    let size = || {
+        let mut i = InstallRecord::new(SourceKind::Riot, "Game", &dir);
+        enrich(vec![&mut i], &cache, true, &AtomicBool::new(false));
+        i.size_bytes
+    };
+    assert_eq!(size(), Some(5664));
+    t.file("Riot/Game/hollow_knight_Data/sharedassets0.assets", 5700);
+    assert_eq!(size(), Some(5664), "measured today: left alone");
+    for e in cache.sizes.lock().unwrap().values_mut() {
+        e.measured = e.measured.map(|at| at - 25 * 3600);
+    }
+    assert_eq!(size(), Some(6364));
 }

@@ -30,17 +30,9 @@ export function TopBar() {
   const view = useApp((s) => s.view);
   const gameId = useApp((s) => s.gameId);
   const setView = useApp((s) => s.setView);
+  const search = useApp((s) => s.search);
   const review = useApp((s) => s.state?.review.length ?? 0);
   const problems = useApp((s) => s.state?.sources.filter((x) => x.state === "partial" || x.state === "unreadable").length ?? 0);
-
-  const search = () => {
-    setView("library");
-    setTimeout(() => {
-      const input = document.querySelector<HTMLInputElement>('input[aria-label="Search games"]');
-      input?.scrollIntoView({ behavior: "smooth", block: "center" });
-      input?.focus({ preventScroll: true });
-    }, 60);
-  };
 
   return (
     <header

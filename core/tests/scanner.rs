@@ -4,7 +4,7 @@ mod support;
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -79,6 +79,57 @@ fn second_scan_reuses_the_cache_and_notices_changes() {
     t.file("Games/Stray/patch.pak", 100);
     let third = scan(&t, options(vec![], true), &cache);
     assert_eq!(third.cache_hits, second.cache_hits - 1);
+}
+
+/// The size found for the game in `folder` (relative to the test tree).
+fn size_of(t: &TempTree, r: &ScanResult, folder: &str) -> Option<i64> {
+    r.library.iter().find(|g| g.install_path == t.s(folder)).expect(folder).size_bytes
+}
+
+#[test]
+fn a_stopped_scan_never_keeps_a_half_measured_size() {
+    let t = TempTree::new();
+    games::unity(&t, "First");
+    games::unreal(&t, "Second");
+    let cache = ScanCache::default();
+    let cancel = AtomicBool::new(false);
+    // Progress is reported every 200 ms, before a folder is looked at: dawdling over the first game makes the second
+    // one report, and that's when the scan is stopped — just before it gets measured.
+    // (On a busy PC there can be a report before the first game too; that one doesn't count.)
+    let found = AtomicBool::new(false);
+    let on_event = |e: ScanEvent| match e {
+        ScanEvent::Found(_) => {
+            found.store(true, Ordering::Relaxed);
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        ScanEvent::Progress { .. } => cancel.store(found.load(Ordering::Relaxed), Ordering::Relaxed),
+        ScanEvent::Leftover(_) => {}
+    };
+    let one_at_a_time = ScanOptions { parallelism: 1, ..options(vec![], true) };
+    let stopped = FolderScanner::new(one_at_a_time, &cache).scan(&t.root().to_string_lossy(), Some(&on_event), &cancel);
+    assert!(stopped.cancelled);
+    assert_eq!(size_of(&t, &stopped, "First"), Some(5664));
+    assert_eq!(size_of(&t, &stopped, "Second"), None);
+
+    let next = scan(&t, options(vec![], true), &cache);
+    assert_eq!(size_of(&t, &next, "Second"), Some(6216));
+}
+
+#[test]
+fn sizes_are_measured_again_after_a_day() {
+    let t = TempTree::new();
+    let game = games::unreal(&t, "Stray");
+    let cache = ScanCache::default();
+    assert_eq!(size_of(&t, &scan(&t, options(vec![], true), &cache), "Stray"), Some(6216));
+
+    // A patch deep inside a game leaves the game folder's own modified time alone.
+    t.file("Stray/Hk_project/Content/Paks/Hk_project-WindowsNoEditor.pak", 5700);
+    assert_eq!(size_of(&t, &scan(&t, options(vec![], true), &cache), "Stray"), Some(6216), "measured today: left alone");
+
+    let mut entry = cache.get(&game).unwrap();
+    entry.size_measured = entry.size_measured.map(|at| at - 25 * 3600);
+    cache.set(&game, entry);
+    assert_eq!(size_of(&t, &scan(&t, options(vec![], true), &cache), "Stray"), Some(6916));
 }
 
 #[test]
